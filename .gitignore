@@ -361,3 +361,6 @@ bin/whim-install.exe
 # docfx
 api
 _site
+
+.omo/
+AGENTS.md
