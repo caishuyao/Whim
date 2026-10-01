@@ -52,7 +52,25 @@ internal static class AreaHelpers
 			}
 			else if (child is SliceArea sliceArea)
 			{
-				if (sliceArea.StartIndex >= windowCount || sliceArea.MaxChildren == 0)
+				bool isPruned;
+
+				if (sliceArea is StackedArea stackedArea && stackedArea.CellSize is int cellSize)
+				{
+					// The engine tracks this cell's contents explicitly, so the cell is empty if
+					// and only if the engine says so.
+					isPruned = cellSize == 0;
+				}
+				else
+				{
+					// A StackedArea with MaxChildren == 0 is an overflow-style cell, so it is only
+					// pruned when no windows can fall in its range.
+					bool isOverflowStackedArea = sliceArea is StackedArea && sliceArea.MaxChildren == 0;
+
+					isPruned =
+						sliceArea.StartIndex >= windowCount || (sliceArea.MaxChildren == 0 && !isOverflowStackedArea);
+				}
+
+				if (isPruned)
 				{
 					ignoredWeight += area.Weights[i];
 					continue;
@@ -84,7 +102,10 @@ internal static class AreaHelpers
 	/// <returns>
 	/// The <see cref="ParentArea"/> root area to use, and the areas which directly contain windows, in order.
 	/// </returns>
-	public static (ParentArea RootArea, BaseSliceArea[] OrderedSliceAreas) SetStartIndexes(this ParentArea rootArea)
+	public static (ParentArea RootArea, BaseSliceArea[] OrderedSliceAreas) SetStartIndexes(
+		this ParentArea rootArea,
+		ImmutableList<int>? stackedCellSizes = null
+	)
 	{
 		if (rootArea.Children.Count == 0)
 		{
@@ -96,37 +117,82 @@ internal static class AreaHelpers
 
 		// Set the start indexes.
 		int currIdx = 0;
+		int stackedIdx = 0;
 		foreach (SliceArea sliceArea in sliceAreas)
 		{
 			sliceArea.StartIndex = currIdx;
+
+			if (sliceArea is StackedArea stackedArea)
+			{
+				if (stackedCellSizes is not null && stackedIdx < stackedCellSizes.Count)
+				{
+					stackedArea.CellSize = stackedCellSizes[stackedIdx];
+				}
+				else
+				{
+					// Areas are shared between layout engine instances, so make sure a cell size left
+					// over from a previous layout engine doesn't leak into this one.
+					stackedArea.CellSize = null;
+				}
+
+				stackedIdx++;
+				currIdx += stackedArea.CellSize ?? stackedArea.MaxChildren;
+				continue;
+			}
+
 			currIdx += sliceArea.MaxChildren;
 		}
 
-		if (overflowArea is null)
+		if (overflowArea is null && sliceAreas.Count > 0)
 		{
-			// Replace the last slice area with an overflow area.
-			Logger.Error($"No overflow area found, replacing last slice area with overflow area");
-			SliceArea sliceToReplace = sliceAreas[^1];
+			SliceArea lastSliceArea = sliceAreas[^1];
 
-			overflowArea = new(isRow: sliceToReplace.IsRow);
-			rootArea = RebuildTree(rootArea, sliceToReplace, overflowArea);
-			sliceAreas.RemoveAt(sliceAreas.Count - 1);
+			if (lastSliceArea is StackedArea)
+			{
+				// Layouts which manage their cells explicitly (e.g. the heap stack layout) have no
+				// overflow area - the trailing stacked cell holds the remaining windows instead.
+				Logger.Debug($"No overflow area found, using the trailing StackedArea instead");
+			}
+			else
+			{
+				// Replace the last slice area with an overflow area.
+				Logger.Error($"No overflow area found, replacing last slice area with overflow area");
+
+				overflowArea = new(isRow: lastSliceArea.IsRow);
+				rootArea = RebuildTree(rootArea, lastSliceArea, overflowArea);
+				sliceAreas.RemoveAt(sliceAreas.Count - 1);
+			}
+		}
+		else if (overflowArea is null)
+		{
+			Logger.Error($"No overflow area or slice area found, creating single overflow area");
+			return SingleOverflowArea();
 		}
 
 		// If there are multiple slice areas, then the overflow area should start after the last slice area.
-		if (sliceAreas.Count > 0)
+		if (overflowArea is not null && sliceAreas.Count > 0)
 		{
 			SliceArea lastSlice = sliceAreas[^1];
-			overflowArea.StartIndex = lastSlice.StartIndex + lastSlice.MaxChildren;
+			overflowArea.StartIndex =
+				lastSlice.StartIndex
+				+ (
+					lastSlice is StackedArea trailingStack
+						? trailingStack.CellSize ?? trailingStack.MaxChildren
+						: lastSlice.MaxChildren
+				);
 		}
 
 		// Create an array of the slice areas, and add the overflow area to the end.
-		BaseSliceArea[] windowAreas = new BaseSliceArea[sliceAreas.Count + 1];
+		BaseSliceArea[] windowAreas = new BaseSliceArea[sliceAreas.Count + (overflowArea is null ? 0 : 1)];
 		for (int i = 0; i < sliceAreas.Count; i++)
 		{
 			windowAreas[i] = sliceAreas[i];
 		}
-		windowAreas[^1] = overflowArea;
+
+		if (overflowArea is not null)
+		{
+			windowAreas[^1] = overflowArea;
+		}
 
 		return (rootArea, windowAreas);
 	}
@@ -271,6 +337,28 @@ internal static class AreaHelpers
 	}
 
 	/// <summary>
+	/// The number of windows which fit in the given area.
+	/// </summary>
+	/// <param name="area"></param>
+	/// <param name="itemCount"></param>
+	/// <returns></returns>
+	private static int GetSliceItemCount(BaseSliceArea area, int itemCount)
+	{
+		int sliceItemsCount = itemCount - area.StartIndex;
+
+		if (area is SliceArea sliceArea)
+		{
+			int maxChildren = sliceArea is StackedArea stackedArea
+				? stackedArea.CellSize ?? stackedArea.MaxChildren
+				: sliceArea.MaxChildren;
+
+			sliceItemsCount = Math.Min(maxChildren, sliceItemsCount);
+		}
+
+		return sliceItemsCount;
+	}
+
+	/// <summary>
 	/// Perform a layout of the given <see cref="BaseSliceArea"/>. This will place the generated
 	/// rectangles inside <paramref name="items"/>.
 	/// </summary>
@@ -287,12 +375,20 @@ internal static class AreaHelpers
 		int deltaX = 0;
 		int deltaY = 0;
 
-		int sliceItemsCount = items.Length - area.StartIndex;
-		if (area is SliceArea sliceArea)
-		{
-			sliceItemsCount = Math.Min(sliceArea.MaxChildren, sliceItemsCount);
-		}
+		int sliceItemsCount = GetSliceItemCount(area, items.Length);
 		int maxIdx = area.StartIndex + sliceItemsCount;
+
+		if (area is StackedArea)
+		{
+			// Every window in a stacked area shares the cell's full rectangle. The
+			// SliceLayoutEngine decides which one is visible, and minimizes the rest.
+			for (int windowCurrIdx = area.StartIndex; windowCurrIdx < maxIdx; windowCurrIdx++)
+			{
+				items[windowCurrIdx] = new SliceRectangleItem(windowCurrIdx, new Rectangle<int>(x, y, width, height));
+			}
+
+			return;
+		}
 
 		if (area.IsRow)
 		{

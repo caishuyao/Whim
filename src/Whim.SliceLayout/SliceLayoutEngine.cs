@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -27,6 +28,19 @@ public partial record SliceLayoutEngine : ILayoutEngine
 	private readonly ImmutableList<IWindow> _windows;
 	private readonly ImmutableList<IWindow> _minimizedWindows;
 	private readonly ISliceLayoutPlugin _plugin;
+
+	/// <summary>
+	/// The windows in each explicitly managed cell, in <see cref="SliceArea.Order"/> sequence. This is
+	/// the source of truth for layouts which manage their cells themselves, such as the heap stack
+	/// layout - <see cref="_windows"/> is the flattened view of these cells.
+	/// </summary>
+	private readonly ImmutableList<ImmutableList<IWindow>> _stackedCells;
+
+	/// <summary>
+	/// Which cell each minimized window came from, so that <see cref="MinimizeWindowEnd"/> can put it
+	/// back into the same cell. Empty for layouts which don't manage cells explicitly.
+	/// </summary>
+	private readonly ImmutableList<(IWindow Window, int CellIndex)> _minimizedCellOrigins;
 
 	/// <inheritdoc />
 	public string Name { get; init; } = "Slice";
@@ -68,7 +82,10 @@ public partial record SliceLayoutEngine : ILayoutEngine
 	private SliceLayoutEngine(
 		SliceLayoutEngine engine,
 		ImmutableList<IWindow> windows,
-		ImmutableList<IWindow> minimizedWindows
+		ImmutableList<IWindow> minimizedWindows,
+		ImmutableList<ImmutableList<IWindow>>? stackedCells = null,
+		ImmutableList<(IWindow Window, int CellIndex)>? minimizedCellOrigins = null,
+		ParentArea? rootArea = null
 	)
 	{
 		_context = engine._context;
@@ -78,8 +95,12 @@ public partial record SliceLayoutEngine : ILayoutEngine
 
 		_windows = windows;
 		_minimizedWindows = minimizedWindows;
+		_stackedCells = stackedCells ?? engine._stackedCells;
+		_minimizedCellOrigins = minimizedCellOrigins ?? engine._minimizedCellOrigins;
 
-		(RootArea, _windowAreas) = engine.RootArea.SetStartIndexes();
+		// Splitting a cell changes the shape of the tree, so a split passes the new tree in. Every
+		// other change reuses the tree it already has.
+		(RootArea, _windowAreas) = (rootArea ?? engine.RootArea).SetStartIndexes(GetStackedCellSizes());
 		PrunedRootArea = RootArea.Prune(_windows.Count);
 	}
 
@@ -93,11 +114,16 @@ public partial record SliceLayoutEngine : ILayoutEngine
 	/// The structure of the tree of areas. This must be a <see cref="ParentArea"/>, and should
 	/// contain at least one <see cref="SliceArea"/>.
 	/// </param>
+	/// <param name="stackedCellCount">
+	/// When greater than 0, the layout manages <paramref name="stackedCellCount"/> cells explicitly, and
+	/// the tree's leaves are <see cref="StackedArea"/>s rather than an <see cref="OverflowArea"/>.
+	/// </param>
 	public SliceLayoutEngine(
 		IContext context,
 		ISliceLayoutPlugin plugin,
 		LayoutEngineIdentity identity,
-		ParentArea rootArea
+		ParentArea rootArea,
+		int stackedCellCount = 0
 	)
 	{
 		_context = context;
@@ -105,10 +131,33 @@ public partial record SliceLayoutEngine : ILayoutEngine
 		Identity = identity;
 		_windows = [];
 		_minimizedWindows = [];
+		_stackedCells =
+			stackedCellCount > 0 ? [.. Enumerable.Repeat(ImmutableList<IWindow>.Empty, stackedCellCount)] : [];
+		_minimizedCellOrigins = [];
 
-		(RootArea, _windowAreas) = rootArea.SetStartIndexes();
+		(RootArea, _windowAreas) = rootArea.SetStartIndexes(GetStackedCellSizes());
 		PrunedRootArea = RootArea.Prune(_windows.Count);
 	}
+
+	/// <summary>
+	/// The number of windows in each explicitly managed cell, or <see langword="null"/> when the layout
+	/// doesn't manage its cells explicitly.
+	/// </summary>
+	/// <returns></returns>
+	private ImmutableList<int>? GetStackedCellSizes() =>
+		_stackedCells.Count == 0 ? null : [.. _stackedCells.Select(cell => cell.Count)];
+
+	/// <summary>
+	/// <see langword="true"/> when the layout manages its cells explicitly, which is how the heap stack
+	/// layout works. The other slice layouts keep a single window list and are handled by index.
+	/// </summary>
+	private bool HasExplicitCells => _stackedCells.Count > 0;
+
+	/// <summary>
+	/// The flattened view of <see cref="_stackedCells"/>, in cell order.
+	/// </summary>
+	private static ImmutableList<IWindow> FlattenCells(ImmutableList<ImmutableList<IWindow>> cells) =>
+		[.. cells.SelectMany(cell => cell)];
 
 	/// <inheritdoc />
 	public ILayoutEngine AddWindow(IWindow window)
@@ -120,6 +169,11 @@ public partial record SliceLayoutEngine : ILayoutEngine
 			return this;
 		}
 
+		if (HasExplicitCells)
+		{
+			return AddWindowToCell(window);
+		}
+
 		return new SliceLayoutEngine(this, _windows.Add(window), _minimizedWindows.Remove(window));
 	}
 
@@ -127,6 +181,11 @@ public partial record SliceLayoutEngine : ILayoutEngine
 	public ILayoutEngine RemoveWindow(IWindow window)
 	{
 		Logger.Debug($"Removing {window}");
+
+		if (HasExplicitCells)
+		{
+			return RemoveWindowFromCell(window);
+		}
 
 		ImmutableList<IWindow> windows = _windows.Remove(window);
 		ImmutableList<IWindow> minimizedWindows = _minimizedWindows.Remove(window);
@@ -165,15 +224,18 @@ public partial record SliceLayoutEngine : ILayoutEngine
 			return [];
 		}
 
-		// Get the rectangles for each window
+		// Get the rectangles for each window.
 		SliceRectangleItem[] items = new SliceRectangleItem[_windows.Count];
 		PrunedRootArea.DoParentLayout(rectangle, items);
 
-		// Get the window states
-		IWindowState[] windowStates = new IWindowState[_windows.Count];
+		// Layouts which manage their cells explicitly (e.g. the heap stack layout) need no special
+		// case here: DoSliceLayout gives every window in a cell the cell's full rectangle, so the
+		// windows of a cell cover one another. They are covered, not minimized away - Windows keeps
+		// them open and decides which one is on top by z-order, which follows focus.
+		IWindowState[] states = new IWindowState[_windows.Count];
 		for (int idx = 0; idx < items.Length; idx++)
 		{
-			windowStates[idx] = new WindowState()
+			states[idx] = new WindowState()
 			{
 				Rectangle = items[idx].Rectangle,
 				Window = _windows[items[idx].Index],
@@ -181,7 +243,7 @@ public partial record SliceLayoutEngine : ILayoutEngine
 			};
 		}
 
-		return windowStates;
+		return states;
 	}
 
 	private IWindowState[] DoMinimizedLayout()
@@ -233,6 +295,13 @@ public partial record SliceLayoutEngine : ILayoutEngine
 	{
 		Logger.Debug($"Moving {window} to {point}");
 
+		// A layout which manages its cells has its own drag semantics, rather than moving the window
+		// a number of places along the window list.
+		if (HasExplicitCells)
+		{
+			return DragWindowToPoint(window, point);
+		}
+
 		int windowIdx = _windows.IndexOf(window);
 		SliceLayoutEngine engine = this;
 
@@ -282,6 +351,25 @@ public partial record SliceLayoutEngine : ILayoutEngine
 			return this;
 		}
 
+		if (HasExplicitCells)
+		{
+			// Remember which cell the window came out of, so MinimizeWindowEnd can put it back.
+			int cellIndex = FindCellIndex(window);
+			if (cellIndex < 0)
+			{
+				Logger.Debug($"Minimized {window} isn't in a cell; it will return to the first one");
+				cellIndex = 0;
+			}
+
+			ImmutableList<ImmutableList<IWindow>> cells = _stackedCells.SetItem(
+				cellIndex,
+				_stackedCells[cellIndex].Remove(window)
+			);
+			ImmutableList<(IWindow Window, int CellIndex)> origins = _minimizedCellOrigins.Add((window, cellIndex));
+
+			return new SliceLayoutEngine(this, FlattenCells(cells), _minimizedWindows.Add(window), cells, origins);
+		}
+
 		ImmutableList<IWindow> minimizedWindows = _minimizedWindows.Add(window);
 		ImmutableList<IWindow> windows = _windows.Remove(window);
 
@@ -298,6 +386,41 @@ public partial record SliceLayoutEngine : ILayoutEngine
 			return this;
 		}
 
+		if (HasExplicitCells)
+		{
+			int originIdx = _minimizedCellOrigins.FindIndex(o => o.Window == window);
+			if (originIdx < 0)
+			{
+				// We never recorded where this window came from; send it back to the first empty cell.
+				ImmutableList<ImmutableList<IWindow>> cells = _stackedCells;
+				int target = FirstEmptyCellIndex() ?? SliceLayouts.HeapStackOverflowCell;
+				cells = cells.SetItem(target, cells[target].Add(window));
+
+				return new SliceLayoutEngine(
+					this,
+					FlattenCells(cells),
+					_minimizedWindows.Remove(window),
+					cells,
+					_minimizedCellOrigins
+				);
+			}
+
+			(IWindow _, int cellIndex) = _minimizedCellOrigins[originIdx];
+			ImmutableList<IWindow> cell = _stackedCells[cellIndex];
+
+			// Restore onto the top of the cell rather than the depth it was minimized from. The user
+			// asked for this window back, and anything above its old depth would cover it again.
+			ImmutableList<ImmutableList<IWindow>> restoredCells = _stackedCells.SetItem(cellIndex, cell.Add(window));
+
+			return new SliceLayoutEngine(
+				this,
+				FlattenCells(restoredCells),
+				_minimizedWindows.Remove(window),
+				restoredCells,
+				_minimizedCellOrigins.RemoveAt(originIdx)
+			);
+		}
+
 		ImmutableList<IWindow> windows = _windows.Add(window);
 		ImmutableList<IWindow> minimizedWindows = _minimizedWindows.Remove(window);
 
@@ -308,10 +431,23 @@ public partial record SliceLayoutEngine : ILayoutEngine
 	public ILayoutEngine PerformCustomAction<T>(LayoutEngineCustomAction<T> action) =>
 		action switch
 		{
+			// In a layout which manages its cells explicitly, promoting a window means bringing the
+			// next one in the same cell to the front - the old index based behaviour would jump
+			// across cells.
+			LayoutEngineCustomAction<IWindow> promoteAction
+				when promoteAction.Name == _plugin.PromoteWindowActionName && HasExplicitCells => CycleWindowInStack(
+				promoteAction.Payload,
+				reverse: false
+			),
 			LayoutEngineCustomAction<IWindow> promoteAction
 				when promoteAction.Name == _plugin.PromoteWindowActionName => PromoteWindowInStack(
 				promoteAction.Payload,
 				promote: true
+			),
+			LayoutEngineCustomAction<IWindow> demoteAction
+				when demoteAction.Name == _plugin.DemoteWindowActionName && HasExplicitCells => CycleWindowInStack(
+				demoteAction.Payload,
+				reverse: true
 			),
 			LayoutEngineCustomAction<IWindow> demoteAction when demoteAction.Name == _plugin.DemoteWindowActionName =>
 				PromoteWindowInStack(demoteAction.Payload, promote: false),
@@ -324,6 +460,25 @@ public partial record SliceLayoutEngine : ILayoutEngine
 				when demoteFocusAction.Name == _plugin.DemoteFocusActionName => PromoteFocusInStack(
 				demoteFocusAction.Payload,
 				promote: false
+			),
+			LayoutEngineCustomAction<IWindow> cycleAction when cycleAction.Name == _plugin.CycleWindowActionName =>
+				CycleWindowInStack(cycleAction.Payload, reverse: false),
+			LayoutEngineCustomAction<IWindow> cycleReverseAction
+				when cycleReverseAction.Name == _plugin.CycleWindowReverseActionName => CycleWindowInStack(
+				cycleReverseAction.Payload,
+				reverse: true
+			),
+			LayoutEngineCustomAction<int> moveToCellAction
+				when moveToCellAction.Name == _plugin.MoveWindowToCellActionName
+					&& moveToCellAction.Window is not null => MoveWindowToCell(
+				moveToCellAction.Window,
+				moveToCellAction.Payload
+			),
+			LayoutEngineCustomAction<int> swapWithCellAction
+				when swapWithCellAction.Name == _plugin.SwapWindowWithCellActionName
+					&& swapWithCellAction.Window is not null => SwapWindowWithCell(
+				swapWithCellAction.Window,
+				swapWithCellAction.Payload
 			),
 			_ => this,
 		};

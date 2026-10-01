@@ -1,3 +1,5 @@
+using Windows.Win32.UI.Input.KeyboardAndMouse;
+
 namespace Whim.SliceLayout;
 
 /// <summary>
@@ -45,6 +47,46 @@ public class SliceLayoutCommands : PluginCommands
 				identifier: "focus.demote",
 				title: "Demote focus in stack",
 				callback: () => _sliceLayoutPlugin.DemoteFocusInStack()
+			)
+			// Ctrl+W and Ctrl+Shift+W are the only two commands with a default keybind. They carry a
+			// modifier so they don't swallow the letter "w" while the user is typing, and unlike the
+			// per-cell commands below they aren't specific to any one cell, so binding them by default
+			// is a reasonable default rather than a preference.
+			.Add(
+				identifier: "window.cycle",
+				title: "Cycle to the next window in the cell",
+				callback: () => _sliceLayoutPlugin.CycleWindowInStack(),
+				keybind: new Keybind(IKeybind.Ctrl, VIRTUAL_KEY.VK_W)
+			)
+			.Add(
+				identifier: "window.cycle.reverse",
+				title: "Cycle to the previous window in the cell",
+				callback: () => _sliceLayoutPlugin.CycleFocusInStackReverse(),
+				keybind: new Keybind(IKeybind.CtrlShift, VIRTUAL_KEY.VK_W)
+			)
+			// No default keybind: like the per-cell commands, this one is a preference rather than
+			// something every session wants, and the letter would be better left to the application.
+			.Add(
+				identifier: "window.toggle_cell_outlines",
+				title: "Toggle the cell outlines",
+				callback: () => _sliceLayoutPlugin.ShowCellOutlines = !_sliceLayoutPlugin.ShowCellOutlines
 			);
+
+		// One command per cell, so that each cell can be bound to its own keybind. The cell's index
+		// travels as the action's payload, because a command's callback takes no arguments.
+		for (int cellIndex = 0; cellIndex < _sliceLayoutPlugin.HeapStackCellCount; cellIndex++)
+		{
+			int cell = cellIndex;
+			_ = Add(
+					identifier: $"window.move_to_cell.{cell}",
+					title: $"Move window to cell {cell}",
+					callback: () => _sliceLayoutPlugin.MoveWindowToCell(cell)
+				)
+				.Add(
+					identifier: $"window.swap_with_cell.{cell}",
+					title: $"Swap window with cell {cell}",
+					callback: () => _sliceLayoutPlugin.SwapWindowWithCell(cell)
+				);
+		}
 	}
 }

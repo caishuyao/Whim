@@ -125,3 +125,36 @@ public record OverflowArea : BaseSliceArea
 		IsRow = isRow;
 	}
 }
+
+/// <summary>
+/// A <see cref="SliceArea"/> which holds a stack of <see cref="IWindow"/>s: every window in the area
+/// shares the area's full rectangle, and the <see cref="SliceLayoutEngine"/> decides which one is
+/// visible.
+/// <br />
+/// A <see cref="StackedArea"/> with a <see cref="SliceArea.MaxChildren"/> of 0 acts as an overflow
+/// area - it holds every remaining window, in the same way an <see cref="OverflowArea"/> does.
+/// Layout engines which manage their cells explicitly (such as
+/// <see cref="SliceLayouts.CreateHeapStackLayout"/>) instead track the number of windows per cell
+/// themselves, via <c>CellSize</c>.
+/// </summary>
+public record StackedArea : SliceArea
+{
+	/// <summary>
+	/// The number of <see cref="IWindow"/>s the layout engine has placed into this cell, when the
+	/// engine manages its cells explicitly. When <see langword="null"/>, the cell falls back to
+	/// <see cref="SliceArea.MaxChildren"/>.
+	/// </summary>
+	internal int? CellSize { get; set; }
+
+	/// <summary>
+	/// Creates a new <see cref="StackedArea"/>.
+	/// </summary>
+	/// <param name="order"></param>
+	/// <param name="maxChildren">
+	/// The maximum number of windows which can share this cell. This must be a non-negative integer.
+	/// When 0, the cell holds an unlimited number of windows.
+	/// </param>
+	/// <param name="isRow"></param>
+	public StackedArea(uint order = 0, uint maxChildren = 0, bool isRow = false)
+		: base(order, maxChildren, isRow) { }
+}

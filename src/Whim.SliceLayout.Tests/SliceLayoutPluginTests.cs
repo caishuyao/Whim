@@ -76,8 +76,10 @@ public class SliceLayoutPluginTests
 		// When
 		plugin.PreInitialize();
 
-		// Then nothing
-		CustomAssert.NoContextCalls(ctx);
+		// The overlay is a window like any other, so Whim has to be told to leave it alone -
+		// otherwise it is tiled like a normal window, which both moves it out from under the
+		// cells it draws and puts a phantom window in the user's cell stack.
+		ctx.FilterManager.Received(1).AddTitleMatchFilter(SliceLayoutSplitPreviewWindow.WindowTitle);
 	}
 
 	[Theory, AutoSubstituteData<Customization>]

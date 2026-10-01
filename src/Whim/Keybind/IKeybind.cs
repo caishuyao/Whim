@@ -33,6 +33,16 @@ public interface IKeybind
 	const KeyModifiers WinCtrlShift = KeyModifiers.LWin | KeyModifiers.LControl | KeyModifiers.LShift;
 
 	/// <summary>
+	/// The value for the key modifier <c>Ctrl</c> command.
+	/// </summary>
+	const KeyModifiers Ctrl = KeyModifiers.LControl;
+
+	/// <summary>
+	/// The value for the key modifier <c>Ctrl</c> + <c>Shift</c> command.
+	/// </summary>
+	const KeyModifiers CtrlShift = KeyModifiers.LControl | KeyModifiers.LShift;
+
+	/// <summary>
 	/// Modifiers like Alt, Ctrl, and Win.
 	/// </summary>
 	[Obsolete("Use Mods instead.")]

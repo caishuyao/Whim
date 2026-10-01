@@ -171,6 +171,7 @@
         { "$ref": "#/$defs/FloatingWindowEngine" },
         { "$ref": "#/$defs/FocusLayoutEngine" },
         { "$ref": "#/$defs/SliceLayoutEngine" },
+        { "$ref": "#/$defs/HeapStackLayoutEngine" },
         { "$ref": "#/$defs/TreeLayoutEngine" }
       ]
     },
@@ -284,6 +285,23 @@
               }
             }
           ]
+        }
+      }
+    },
+
+    "HeapStackLayoutEngine": {
+      "type": "object",
+      "description": "A layout engine that divides the screen into a tree of cells along the right hand edge, where each cell can hold a stack of windows. With one window the screen is whole, and each extra window splits the bottom right cell again.",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "heap_stack" },
+        "max_depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6,
+          "description": "How many times the right hand column is subdivided. Each level adds two cells, so there are 2 * max_depth + 1 cells. Every extra level shrinks the new cells to a third of the width and a half of the height of the level above, so deeper is only usable on a large screen at a low display scaling. The default of 2 gives five cells.",
+          "default": 2
         }
       }
     },

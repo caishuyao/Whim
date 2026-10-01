@@ -44,6 +44,87 @@ public interface ISliceLayoutPlugin : IPlugin
 	string DemoteFocusActionName { get; }
 
 	/// <summary>
+	/// The name of the action that cycles to the next window in the focused cell's stack.
+	/// </summary>
+	string CycleWindowActionName { get; }
+
+	/// <summary>
+	/// The name of the action that cycles to the previous window in the focused cell's stack.
+	/// </summary>
+	string CycleWindowReverseActionName { get; }
+
+	/// <summary>
+	/// The name of the action that moves a window into a cell, given the cell's index as the
+	/// payload.
+	/// </summary>
+	string MoveWindowToCellActionName { get; }
+
+	/// <summary>
+	/// The name of the action that swaps a cell's windows with another cell, given the other cell's
+	/// index as the payload.
+	/// </summary>
+	string SwapWindowWithCellActionName { get; }
+
+	/// <summary>
+	/// The name of the action which turns the cell outlines on and off.
+	/// </summary>
+	string ToggleCellOutlinesActionName { get; }
+
+	/// <summary>
+	/// Whether the heap stack layout outlines its cells outside of a drag. Off by default: the
+	/// outlines are a deliberate choice, not something every session wants on screen.
+	/// </summary>
+	bool ShowCellOutlines { get; set; }
+
+	/// <summary>
+	/// The number of cells the heap stack layout has. This decides how many
+	/// <c>move_to_cell</c> and <c>swap_with_cell</c> commands get registered.
+	/// </summary>
+	int HeapStackCellCount { get; set; }
+
+	/// <summary>
+	/// Cycles to the next window in the given window's cell, and focuses it.
+	/// </summary>
+	/// <param name="window">
+	/// The window whose cell to cycle. If <see langword="null"/>, then it defaults to the last
+	/// active window.
+	/// </param>
+	void CycleWindowInStack(IWindow? window = null);
+
+	/// <summary>
+	/// Cycles to the previous window in the given window's cell, and focuses it.
+	/// </summary>
+	/// <param name="window">
+	/// The window whose cell to cycle. If <see langword="null"/>, then it defaults to the last
+	/// active window.
+	/// </param>
+	void CycleFocusInStackReverse(IWindow? window = null);
+
+	/// <summary>
+	/// Moves the given window to the top of the cell at <paramref name="cellIndex"/>.
+	/// </summary>
+	/// <param name="cellIndex">
+	/// The cell to move the window into.
+	/// </param>
+	/// <param name="window">
+	/// The window to move. If <see langword="null"/>, then it defaults to the last active window.
+	/// </param>
+	void MoveWindowToCell(int cellIndex, IWindow? window = null);
+
+	/// <summary>
+	/// Swaps the whole stack of the given window's cell with the cell at
+	/// <paramref name="cellIndex"/>.
+	/// </summary>
+	/// <param name="cellIndex">
+	/// The cell to swap with.
+	/// </param>
+	/// <param name="window">
+	/// The window whose cell to swap. If <see langword="null"/>, then it defaults to the last
+	/// active window.
+	/// </param>
+	void SwapWindowWithCell(int cellIndex, IWindow? window = null);
+
+	/// <summary>
 	/// The type of insertion to use when adding a window to a slice.
 	/// </summary>
 	WindowInsertionType WindowInsertionType { get; set; }

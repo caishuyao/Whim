@@ -96,8 +96,10 @@ public class FloatingWindowPluginTests
 		// When
 		JsonElement? json = plugin.SaveState();
 
-		// Then
-		Assert.Null(json);
+		// Then - the floating list is remembered, and with nothing floated it is an empty array
+		// rather than absent, so LoadState has something to read on the next run.
+		Assert.NotNull(json);
+		Assert.Empty(json!.Value.GetProperty("rules").EnumerateArray());
 	}
 
 	[Theory, AutoSubstituteData<StoreCustomization>]

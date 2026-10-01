@@ -8,7 +8,9 @@ using Windows.System;
 using Windows.UI.Composition;
 using Windows.Win32;
 using Windows.Win32.Graphics.Dwm;
+using Windows.Win32.Graphics.Gdi;
 using Windows.Win32.System.WinRT;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Whim;
@@ -137,6 +139,41 @@ internal partial class NativeManager : INativeManager
 			Width = windowRect.right - windowRect.left - extendedFrameRectangle.Width,
 			Height = windowRect.bottom - windowRect.top - extendedFrameRectangle.Height,
 		};
+	}
+
+	public IPoint<int> GetClientAreaOrigin(HWND hwnd)
+	{
+		if (!PInvoke.GetClientRect(hwnd, out RECT clientRect))
+		{
+			Logger.Error($"Could not get the client rect for {hwnd}");
+			return new Point<int>(0, 0);
+		}
+
+		NativePoint origin = new() { X = clientRect.left, Y = clientRect.top };
+		if (ClientToScreen(hwnd, ref origin) == 0)
+		{
+			Logger.Error($"Could not get the client area origin for {hwnd}");
+			return new Point<int>(0, 0);
+		}
+
+		return new Point<int>(origin.X, origin.Y);
+	}
+
+	/// <summary>
+	/// Maps a point from the window's client area to screen coordinates.
+	/// <br />
+	/// Declared by hand because CsWin32 doesn't surface <c>ClientToScreen</c>: it only picks up the
+	/// native features it finds referenced, and nothing else in Whim needs this one.
+	/// </summary>
+	[LibraryImport("user32.dll")]
+	private static partial int ClientToScreen(HWND hWnd, ref NativePoint lpPoint);
+
+	[StructLayout(LayoutKind.Sequential)]
+	private struct NativePoint
+	{
+		public int X;
+
+		public int Y;
 	}
 
 	public IRectangle<int>? DwmGetWindowRectangle(HWND hwnd)
@@ -299,6 +336,9 @@ internal partial class NativeManager : INativeManager
 
 	public bool TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueueHandler callback) =>
 		_dispatcherQueue.TryEnqueue(callback);
+
+	public bool IsKeyDown(VIRTUAL_KEY key) =>
+		(_internalContext.CoreNativeManager.GetKeyState((int)key) & 0x8000) == 0x8000;
 
 	public string GetWhimVersion()
 	{

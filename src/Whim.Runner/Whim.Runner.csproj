@@ -240,6 +240,15 @@
 	</Target>
 	<!-- Whim.SliceLayout -->
 	<Target Name="CopySliceLayoutAfterBuild" AfterTargets="Build;Publish">
+		<ItemGroup>
+			<SliceLayoutSourceFile Include="$(SolutionDir)\src\Whim.SliceLayout\$(OutDir)\Whim.SliceLayout\**\*" />
+			<SliceLayoutDestinationFile Include="@(SliceLayoutSourceFile->'$(TargetDir)plugins\Whim.SliceLayout\%(RecursiveDir)%(Filename)%(Extension)')" />
+		</ItemGroup>
+		<Copy
+			SourceFiles="@(SliceLayoutSourceFile)"
+			DestinationFiles="@(SliceLayoutDestinationFile)"
+			SkipUnchangedFiles="true"
+		/>
 		<Copy
 			SourceFiles="$(SolutionDir)src\Whim.SliceLayout\$(OutDir)Whim.SliceLayout.dll"
 			DestinationFolder="$(TargetDir)plugins\Whim.SliceLayout\"

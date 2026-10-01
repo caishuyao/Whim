@@ -28,8 +28,16 @@
 		<Version>0.8.0</Version>
 	</PropertyGroup>
 	<ItemGroup>
+		<None Remove="SliceLayoutSplitPreviewWindow.xaml" />
+	</ItemGroup>
+	<ItemGroup>
 		<PackageReference Include="Microsoft.WindowsAppSDK" />
 		<PackageReference Include="Microsoft.Windows.SDK.BuildTools" />
+	</ItemGroup>
+	<ItemGroup>
+		<Page Update="SliceLayoutSplitPreviewWindow.xaml">
+			<Generator>MSBuild:Compile</Generator>
+		</Page>
 	</ItemGroup>
 	<ItemGroup>
 		<InternalsVisibleTo Include="Whim.SliceLayout.Tests" />

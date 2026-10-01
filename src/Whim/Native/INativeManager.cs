@@ -2,6 +2,7 @@ using Microsoft.UI.Dispatching;
 using Windows.UI.Composition;
 using Windows.Win32;
 using Windows.Win32.Graphics.Dwm;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
 
 namespace Whim;
 
@@ -92,6 +93,19 @@ public interface INativeManager
 	IRectangle<int>? DwmGetWindowRectangle(HWND hwnd);
 
 	/// <summary>
+	/// Returns the top left of the window's client area, in absolute screen coordinates.
+	/// <br/>
+	/// The client area is not the same as the window rectangle: a WinUI window keeps a caption and
+	/// an invisible resize border, and <see cref="GetWindowOffset"/> deliberately shifts the window
+	/// to compensate for them. Anything drawing itself inside a window it positions itself therefore
+	/// has to measure the client area rather than assume the window rectangle, or it lands a few tens
+	/// of pixels off - and by a different amount on every monitor.
+	/// </summary>
+	/// <param name="hwnd"></param>
+	/// <returns>The client area's top left in screen coordinates, or the origin on failure.</returns>
+	IPoint<int> GetClientAreaOrigin(HWND hwnd);
+
+	/// <summary>
 	/// Sets the preferred window corners for the given <paramref name="hwnd"/>.
 	/// By default, the window corners are rounded.
 	/// </summary>
@@ -166,4 +180,17 @@ public interface INativeManager
 	/// </summary>
 	/// <returns></returns>
 	string GetWhimVersion();
+
+	/// <summary>
+	/// Checks whether the given key is currently held down.
+	/// </summary>
+	/// <remarks>
+	/// This is exposed on the public interface because layout engines live in separate assemblies, and
+	/// some of their behaviour - such as reading a modifier key while a window drag is being dropped -
+	/// needs to know what the user is holding. <see cref="IInternalContext"/> is internal, so
+	/// <see cref="ICoreNativeManager.GetKeyState(int)"/> isn't reachable from there.
+	/// </remarks>
+	/// <param name="key"></param>
+	/// <returns><see langword="true"/> when the key is down.</returns>
+	bool IsKeyDown(VIRTUAL_KEY key);
 }

@@ -47,6 +47,11 @@ internal static class YamlLayoutEngineLoader
 					CreateSliceLayoutEngineCreator(ctx, leafLayoutEngineCreators, sliceLayoutEngine);
 					return null;
 				},
+				(in Schema.HeapStackLayoutEngineEntity heapStackLayoutEngine) =>
+				{
+					CreateHeapStackLayoutEngineCreator(ctx, leafLayoutEngineCreators, heapStackLayoutEngine);
+					return null;
+				},
 				(in Schema.TreeLayoutEngineEntity treeLayoutEngine) =>
 				{
 					CreateTreeLayoutEngineCreator(ctx, leafLayoutEngineCreators, treeLayoutEngine);
@@ -131,6 +136,30 @@ internal static class YamlLayoutEngineLoader
 			},
 			(in Schema.SliceLayoutEngineEntity.VariantEntity _) => null
 		);
+	}
+
+	private static void CreateHeapStackLayoutEngineCreator(
+		IContext ctx,
+		List<CreateLeafLayoutEngine> leafLayoutEngineCreators,
+		Schema.HeapStackLayoutEngineEntity heapStackLayoutEngine
+	)
+	{
+		if (
+			ctx.PluginManager.LoadedPlugins.FirstOrDefault(p => p.Name == "whim.slice_layout")
+			is not SliceLayoutPlugin plugin
+		)
+		{
+			plugin = new(ctx);
+			ctx.PluginManager.AddPlugin(plugin);
+		}
+
+		uint maxDepth = heapStackLayoutEngine.MaxDepth is { } depth ? (uint)depth : SliceLayouts.HeapStackDefaultDepth;
+
+		// The plugin registers a move and a swap command per cell, and it has to know the cell count
+		// by the time its commands are read - which is before any layout engine exists.
+		plugin.HeapStackCellCount = SliceLayouts.GetHeapStackCellCount(maxDepth);
+
+		leafLayoutEngineCreators.Add((id) => SliceLayouts.CreateHeapStackLayout(ctx, plugin, id, maxDepth));
 	}
 
 	private static void CreateTreeLayoutEngineCreator(
